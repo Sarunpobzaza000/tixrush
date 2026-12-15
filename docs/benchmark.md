@@ -31,3 +31,10 @@
   เพราะคิวรอรับ connection (listen backlog) เต็ม
 - request เหล่านี้ไปไม่ถึง application จึงไม่นับเป็นผลของระบบ
 - การทดลอง B จึงเปลี่ยนไปใช้ constant-arrival-rate (500 req/s × 2s) แทน
+
+## Baseline Summary
+
+| Experiment | Requests | Double bookings (min–max) | Median | Errors |
+|---|---|---|---|---|
+| A: Hot Seat | 200 | 61–199 | 71 | 0 |
+| B: Concert Rush | ~1,000 | 27–41 | 31 | 0 |
