@@ -10,10 +10,9 @@ CREATE TABLE seats (
   status   TEXT NOT NULL DEFAULT 'available'
 );
 
--- ตั้งใจยังไม่ใส่ UNIQUE(seat_id) เพื่อให้เห็นปัญหาก่อน
 CREATE TABLE bookings (
   id         SERIAL PRIMARY KEY,
-  seat_id    INT  NOT NULL REFERENCES seats(id),
+  seat_id    INT  NOT NULL UNIQUE REFERENCES seats(id),
   user_id    TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
