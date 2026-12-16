@@ -38,3 +38,46 @@
 |---|---|---|---|---|
 | A: Hot Seat | 200 | 61–199 | 71 | 0 |
 | B: Concert Rush | ~1,000 | 27–41 | 31 | 0 |
+
+## Pessimistic Locking (SELECT ... FOR UPDATE + UNIQUE) — TASK-03
+
+### Experiment A: Hot Seat (burst, 200 VUs, 1 seat)
+
+| Run | Success | Conflict | Error | Double bookings | p95 latency |
+|---|---|---|---|---|---|
+| 1 | 1 | 199 | 0 | 0 | 321.36 ms |
+| 2 | 1 | 199 | 0 | 0 | 283.26 ms |
+| 3 | 1 | 199 | 0 | 0 | 367.62 ms |
+
+### Experiment B: Concert Rush (wave, 500 req/s × 2s, 100 seats)
+
+| Run | Success | Conflict | Error | Double bookings | p95 latency |
+|---|---|---|---|---|---|
+| 1 | 100 | 900 | 0 | 0 | 592.59 ms |
+| 2 | 100 | 901 | 0 | 0 | 364.04 ms |
+| 3 | 100 | 901 | 0 | 0 | 542.29 ms |
+
+## Naive + UNIQUE constraint only — TASK-03
+
+| Experiment | Success | Conflict | Error | Double bookings | p95 latency |
+|---|---|---|---|---|---|
+| A: Hot Seat | 1 | 199 | 0 | 0 | 349.32 ms |
+| B: Concert Rush | 100 | 900 | 0 | 0 | 131.37 ms |
+
+## Pessimistic Locking Summary
+
+| Experiment | Requests | Success (expected) | Double bookings | Errors | p95 latency, median (min–max) |
+|---|---|---|---|---|---|
+| A: Hot Seat | 200 | 1 (1) | 0 | 0 | 321 ms (283–368) |
+| B: Concert Rush | ~1,000 | 100 (100) | 0 | 0 | 542 ms (364–593) |
+
+## Baseline vs Pessimistic (median of 3 runs)
+
+| Experiment | Double bookings: Baseline → Pessimistic | p95 latency: Baseline → Pessimistic |
+|---|---|---|
+| A: Hot Seat | 71 → **0** | 461 ms → 321 ms (ลดลง) |
+| B: Concert Rush | 31 → **0** | 78 ms → 542 ms (เพิ่มขึ้น) |
+
+- **A ลดลง:** แบบ naive มี 62–200 request ที่ทำงานช้า (sleep 50ms + UPDATE + INSERT) แต่ pessimistic มีแค่คนแรกคนเดียว ที่เหลือรอล็อกแล้วได้ 409 ทันที
+- **B เพิ่มขึ้น:** การจอง 100 ที่นั่งที่ต่างกันแต่ละครั้งถือล็อกและ connection ไว้ 50ms ทำให้คิวของ connection pool แน่น request อื่นต้องรอ
+- ข้อสรุป: ความถูกต้องมีต้นทุนด้าน latency และต้นทุนนั้นขึ้นกับรูปแบบการใช้งาน
