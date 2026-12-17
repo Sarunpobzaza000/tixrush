@@ -99,3 +99,24 @@
 | 1 | 100 | 900 | 0 | 100 | 8.46 ms |
 | 2 | 100 | 901 | 0 | 100 | 7.11 ms |
 | 3 | 100 | 901 | 0 | 100 | 21.27 ms |
+
+## Redis Hold Summary
+
+| Experiment | Requests | Hold success (expected) | Active holds | Errors | p95 latency, median (min–max) |
+|---|---|---|---|---|---|
+| A: Hot Seat | 200 | 1 (1) | 1 | 0 | 209 ms (176–352) |
+| B: Concert Rush | ~1,000 | 100 (100) | 100 | 0 | 8 ms (7–21) |
+
+ทุกรอบ `hold_success` เท่ากับจำนวน key ใน Redis จึงไม่มีที่นั่งใดถูก hold ซ้ำ
+
+## Comparison of All Strategies (median p95 latency)
+
+| Experiment | Baseline (naive) | Pessimistic booking | Redis hold |
+|---|---|---|---|
+| A: Hot Seat | 461 ms (double booking 71) | 321 ms | 209 ms |
+| B: Concert Rush | 78 ms (double booking 31) | 542 ms | **8 ms** |
+
+- **B เร็วขึ้นมาก (542 → 8 ms):** `SET NX` ใน Redis ไม่ถือล็อกและไม่มีงานช้า คนที่แพ้ได้ 409 ทันที ส่วน database ทำแค่ `SELECT` เดียว
+- **A ยังอยู่ที่ราว 200 ms:** ไม่ได้ช้าเพราะ Redis แต่เพราะ 200 connection เข้ามาพร้อมกันในเสี้ยววินาที ต้องต่อคิวทั้งการรับ connection ของ Windows และ connection pool ของ PostgreSQL (ทุก request ต้อง `SELECT` ก่อน hold)
+- **ข้อควรระวังในการเปรียบเทียบ:** ตัวเลข Redis hold วัดเฉพาะขั้น hold ซึ่งไม่มีงานจ่ายเงิน 50 ms ส่วน pessimistic booking วัดการจองทั้งหมด คนที่ hold สำเร็จยังต้องผ่านขั้น book ที่ใช้ `FOR UPDATE` อยู่ แต่ตอนนี้ database รับแค่ 1 หรือ 100 คนนั้น แทนที่จะรับทุกคน
+
