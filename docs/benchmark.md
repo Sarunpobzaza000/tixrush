@@ -81,3 +81,21 @@
 - **A ลดลง:** แบบ naive มี 62–200 request ที่ทำงานช้า (sleep 50ms + UPDATE + INSERT) แต่ pessimistic มีแค่คนแรกคนเดียว ที่เหลือรอล็อกแล้วได้ 409 ทันที
 - **B เพิ่มขึ้น:** การจอง 100 ที่นั่งที่ต่างกันแต่ละครั้งถือล็อกและ connection ไว้ 50ms ทำให้คิวของ connection pool แน่น request อื่นต้องรอ
 - ข้อสรุป: ความถูกต้องมีต้นทุนด้าน latency และต้นทุนนั้นขึ้นกับรูปแบบการใช้งาน
+
+## Redis Hold (SET NX EX) — TASK-04
+
+### Experiment A: Hot Seat (burst, 200 VUs, 1 seat)
+
+| Run | Hold success | Conflict | Error | Active holds | p95 latency |
+|---|---|---|---|---|---|
+| 1 | 1 | 199 | 0 | 1 | 351.88 ms |
+| 2 | 1 | 199 | 0 | 1 | 208.81 ms |
+| 3 | 1 | 199 | 0 | 1 | 175.95 ms |
+
+### Experiment B: Concert Rush (wave, 500 req/s × 2s, 100 seats)
+
+| Run | Hold success | Conflict | Error | Active holds | p95 latency |
+|---|---|---|---|---|---|
+| 1 | 100 | 900 | 0 | 100 | 8.46 ms |
+| 2 | 100 | 901 | 0 | 100 | 7.11 ms |
+| 3 | 100 | 901 | 0 | 100 | 21.27 ms |
