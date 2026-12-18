@@ -21,6 +21,16 @@ func accessKey(token string) string {
 	return "access:" + token
 }
 
+// ดึงคนหน้าสุดออกจากคิว และให้บัตรผ่าน ในขั้นเดียว (atomic) แก้ BUG-01
+// ZPOPMIN คืนค่าเป็น [token1, score1, token2, score2, ...] จึงวน loop ทีละ 2
+var releaseQueueScript = redis.NewScript(`
+local popped = redis.call("ZPOPMIN", KEYS[1], ARGV[1])
+for i = 1, #popped, 2 do
+  redis.call("SET", "access:" .. popped[i], "1", "EX", ARGV[2])
+end
+return #popped / 2
+`)
+
 type joinReq struct {
 	UserID string `json:"user_id"`
 }
@@ -67,6 +77,7 @@ func (s *server) joinQueue(w http.ResponseWriter, r *http.Request) {
 }
 
 // GET /queue/status: ถามว่าถึงคิวหรือยัง (ส่ง token มาใน header X-Queue-Token)
+// เช็กคิวก่อน แล้วค่อยเช็กบัตรผ่าน เพราะ token ย้ายได้ทางเดียว: คิว → บัตรผ่าน (แก้ BUG-01)
 func (s *server) queueStatus(w http.ResponseWriter, r *http.Request) {
 	token := r.Header.Get("X-Queue-Token")
 	if token == "" {
@@ -75,29 +86,30 @@ func (s *server) queueStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 
-	// ได้บัตรผ่านแล้วหรือยัง
+	// 1. ยังอยู่ในคิวไหม
+	rank, err := s.rdb.ZRank(ctx, queueKey, token).Result()
+	if err == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"status": "waiting", "position": rank + 1})
+		return
+	}
+	if !errors.Is(err, redis.Nil) {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	// 2. ไม่อยู่ในคิวแล้ว ได้บัตรผ่านหรือยัง
 	n, err := s.rdb.Exists(ctx, accessKey(token)).Result()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	if n == 1 {
-		// ใช้ queue_token ตัวเดิมเป็นบัตรผ่าน (access token)
 		writeJSON(w, http.StatusOK, map[string]any{"status": "admitted", "access_token": token})
 		return
 	}
 
-	// ยังรออยู่ อยู่ลำดับที่เท่าไร
-	rank, err := s.rdb.ZRank(ctx, queueKey, token).Result()
-	if errors.Is(err, redis.Nil) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown or expired queue token"})
-		return
-	}
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"status": "waiting", "position": rank + 1})
+	// 3. ไม่อยู่ทั้งสองที่ = token ปลอม หรือบัตรผ่านหมดอายุแล้ว
+	writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown or expired queue token"})
 }
 
 // ตัวปล่อยคิว: ทำงานเป็นจังหวะตลอดเวลาที่ server เปิดอยู่
@@ -119,26 +131,17 @@ func (s *server) runReleaser(ctx context.Context) {
 
 // ปล่อยคนหน้าสุดของคิว releaseRate คน และให้บัตรผ่าน
 func (s *server) releaseBatch(ctx context.Context) error {
-	popped, err := s.rdb.ZPopMin(ctx, queueKey, int64(s.releaseRate)).Result()
+	released, err := releaseQueueScript.Run(ctx, s.rdb,
+		[]string{queueKey}, s.releaseRate, int(s.accessTTL.Seconds())).Int()
 	if err != nil {
 		return err
 	}
-	if len(popped) == 0 {
+	if released == 0 {
 		return nil
 	}
 
-	// ส่งคำสั่ง SET ทั้งหมดไปให้ Redis ในรอบเดียว (pipeline) เร็วกว่าส่งทีละคำสั่ง
-	pipe := s.rdb.Pipeline()
-	for _, z := range popped {
-		token, _ := z.Member.(string)
-		pipe.Set(ctx, accessKey(token), "1", s.accessTTL)
-	}
-	if _, err := pipe.Exec(ctx); err != nil {
-		return err
-	}
-
 	waiting, _ := s.rdb.ZCard(ctx, queueKey).Result()
-	log.Printf("released %d users, %d still waiting", len(popped), waiting)
+	log.Printf("released %d users, %d still waiting", released, waiting)
 	return nil
 }
 

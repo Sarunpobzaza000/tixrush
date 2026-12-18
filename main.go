@@ -92,8 +92,8 @@ func main() {
 		log.Fatal("invalid RELEASE_INTERVAL: ", err)
 	}
 	accessTTL, err := time.ParseDuration(envOr("ACCESS_TTL", "10m"))
-	if err != nil {
-		log.Fatal("invalid ACCESS_TTL: ", err)
+	if err != nil || accessTTL < time.Second {
+		log.Fatal("invalid ACCESS_TTL: must be at least 1s")
 	}
 
 	ctx := context.Background()
