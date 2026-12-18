@@ -35,10 +35,14 @@ return 0
 `)
 
 type server struct {
-	db       *pgxpool.Pool
-	rdb      *redis.Client // 🆕
-	lockMode string        // "naive", "pessimistic" หรือ "redis"
-	holdTTL  time.Duration // 🆕 ถือที่นั่งได้นานเท่าไร
+	db              *pgxpool.Pool
+	rdb             *redis.Client
+	lockMode        string        // "naive", "pessimistic" หรือ "redis"
+	holdTTL         time.Duration // ถือที่นั่งได้นานเท่าไร
+	waitingRoom     bool          // 🆕 เปิดหรือปิด waiting room
+	releaseRate     int           // 🆕 ปล่อยครั้งละกี่คน
+	releaseInterval time.Duration // 🆕 ปล่อยทุกกี่วินาที
+	accessTTL       time.Duration // 🆕 บัตรผ่านมีอายุนานเท่าไร
 }
 
 type seat struct {
@@ -77,6 +81,21 @@ func main() {
 		log.Fatal("invalid HOLD_TTL: ", err)
 	}
 
+	// 🆕 ค่าตั้งค่าของ waiting room
+	waitingRoomMode := envOr("WAITING_ROOM", "on")
+	releaseRate, err := strconv.Atoi(envOr("RELEASE_RATE", "50"))
+	if err != nil || releaseRate < 1 {
+		log.Fatal("invalid RELEASE_RATE: must be a number >= 1")
+	}
+	releaseInterval, err := time.ParseDuration(envOr("RELEASE_INTERVAL", "1s"))
+	if err != nil {
+		log.Fatal("invalid RELEASE_INTERVAL: ", err)
+	}
+	accessTTL, err := time.ParseDuration(envOr("ACCESS_TTL", "10m"))
+	if err != nil {
+		log.Fatal("invalid ACCESS_TTL: ", err)
+	}
+
 	ctx := context.Background()
 
 	db, err := pgxpool.New(ctx, dsn)
@@ -95,14 +114,30 @@ func main() {
 		log.Fatal("cannot connect to redis: ", err)
 	}
 
-	s := &server{db: db, rdb: rdb, lockMode: lockMode, holdTTL: holdTTL}
+	s := &server{
+		db:              db,
+		rdb:             rdb,
+		lockMode:        lockMode,
+		holdTTL:         holdTTL,
+		waitingRoom:     waitingRoomMode == "on",
+		releaseRate:     releaseRate,
+		releaseInterval: releaseInterval,
+		accessTTL:       accessTTL,
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /events/{id}/seats", s.listSeats)
-	mux.HandleFunc("POST /holds", s.createHold)                // 🆕
-	mux.HandleFunc("DELETE /holds/{seatID}", s.releaseHold)    // 🆕
+	mux.HandleFunc("POST /queue/join", s.joinQueue)              // 🆕
+	mux.HandleFunc("GET /queue/status", s.queueStatus)           // 🆕
+	mux.HandleFunc("POST /holds", s.requireAccess(s.createHold)) // 🆕 ครอบด้วย middleware
+	mux.HandleFunc("DELETE /holds/{seatID}", s.releaseHold)
 	mux.HandleFunc("POST /bookings", s.createBooking)
 
+	if s.waitingRoom {
+		go s.runReleaser(ctx) // 🆕 คำว่า go = รันฟังก์ชันนี้บน goroutine แยก ทำงานคู่ขนานกับ server
+	}
+
 	log.Printf("listening on :8080 (lock mode: %s, hold TTL: %s)", lockMode, holdTTL)
+	log.Printf("waiting room: %s (release %d every %s, access TTL %s)", waitingRoomMode, releaseRate, releaseInterval, accessTTL)
 	log.Fatal(http.ListenAndServe(":8080", mux))
 }
 
