@@ -120,3 +120,59 @@
 - **A ยังอยู่ที่ราว 200 ms:** ไม่ได้ช้าเพราะ Redis แต่เพราะ 200 connection เข้ามาพร้อมกันในเสี้ยววินาที ต้องต่อคิวทั้งการรับ connection ของ Windows และ connection pool ของ PostgreSQL (ทุก request ต้อง `SELECT` ก่อน hold)
 - **ข้อควรระวังในการเปรียบเทียบ:** ตัวเลข Redis hold วัดเฉพาะขั้น hold ซึ่งไม่มีงานจ่ายเงิน 50 ms ส่วน pessimistic booking วัดการจองทั้งหมด คนที่ hold สำเร็จยังต้องผ่านขั้น book ที่ใช้ `FOR UPDATE` อยู่ แต่ตอนนี้ database รับแค่ 1 หรือ 100 คนนั้น แทนที่จะรับทุกคน
 
+## Waiting Room (Redis Sorted Set) — TASK-05
+
+Server: `WAITING_ROOM=on RELEASE_RATE=100` (ปล่อย 100 คนต่อวินาที)
+
+### Experiment C: Queue Wave (wave, 500 req/s × 2s, 100 seats)
+
+| Run | Join error | Admitted | Hold success | Hold error | Active holds | Queue wait p95 | Max released per tick |
+|---|---|---|---|---|---|---|---|
+| 1 | 0 | 1002 | 100 | 0 | 100 | 8.15 s | 100 |
+| 2 | 0 | 1001 | 100 | 0 | 100 | 8.16 s | 100 |
+| 3 | 134 | 867 | 100 | 0 | 100 | 7.17 s | 100 |
+
+### Experiment D: Burst + Retry (burst, 1000 VUs, 100 seats)
+
+| Run | Retries | Join error | Admitted | Hold success | Active holds | Queue wait p95 |
+|---|---|---|---|---|---|---|
+| D1 | 0 | 733 | 267 | 93 | 93 | 3.08 s |
+| D2 | 3 | 0 | 1000 | 100 | 100 | 9.09 s |
+
+## Waiting Room Summary
+
+### Experiment C: Queue Wave
+
+| Metric | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|
+| Join error | 0 | 0 | 134 |
+| Admitted | 1,002 | 1,001 | 867 |
+| Hold success = Active holds | 100 | 100 | 100 |
+| Queue wait p95 | 8.15 s | 8.16 s | 7.17 s |
+| Max released per tick | 100 | 100 | 100 |
+
+- ตัวปล่อยคิวปล่อยไม่เกิน `RELEASE_RATE` (100 คนต่อวินาที) ทุกรอบ และไม่มี hold ซ้ำ
+- Queue wait p95 ราว 8 วินาที สอดคล้องกับที่คาดไว้ (1,000 คน ÷ 100 คนต่อวินาที = 10 วินาทีสำหรับคนสุดท้าย)
+- **Join error 134 ครั้งในรอบที่ 3 ไม่ใช่ defect:** ทั้งหมดเป็น `connectex: target machine actively refused it` จาก Windows (ข้อจำกัดเดียวกับ Test Environment Limitation) เกิดเพราะ VU อยู่ค้างเพื่อ polling ทุก 1 วินาที (สูงสุด 632 VU พร้อมกัน, 5,845 request) ภาระ connection จึงสูงกว่าการยิงครั้งเดียว ผลรอบนี้เก็บไว้ตามจริง ไม่ได้รันใหม่
+
+### Experiment D: Burst + Retry
+
+| Metric | D1 (no retry) | D2 (retry ≤ 3, jitter 0–1 s) |
+|---|---|---|
+| Join error | 733 | **0** |
+| Admitted | 267 | 1,000 |
+| Hold success = Active holds | 93 | 100 |
+| Queue wait p95 | 3.08 s | 9.09 s |
+| Connection refused (attempts) | 733 | 798 (ทุกครั้งสำเร็จเมื่อลองใหม่) |
+
+- **D1:** 733 จาก 1,000 คนเข้าคิวไม่ได้ ใกล้เคียง 720–730 ใน Step 2 ยืนยันว่าเป็นข้อจำกัดของ Windows ไม่ใช่ของ endpoint
+- **D1 hold success 93 (ไม่ใช่ 100):** ไม่ใช่ปัญหา คนที่ได้เข้ามีแค่ 267 คนและสุ่มที่นั่ง จึงได้ที่นั่งไม่ซ้ำกัน 93 ที่ และ Active holds ตรงกัน (93)
+- **D2:** Windows ยังปฏิเสธ connection ครั้งแรกเหมือนเดิม (798 ครั้ง) แต่ retry พร้อม jitter กระจายการลองใหม่ออกไป ทุกคนจึงเข้าคิวได้ครบ 1,000 คน
+- **D2 queue wait p95 สูงขึ้น (9.09 s):** เพราะมีคนในคิวมากขึ้นเกือบ 4 เท่า ไม่ใช่เพราะระบบช้าลง
+
+### Open Question (ต้องตรวจสอบเพิ่ม)
+
+ใน D2 `http_req_failed` = 840 แต่ connection refused มี 798 ครั้ง อีก **42 request ได้ HTTP status ที่ไม่ใช่ 200, 201 หรือ 409** และยังไม่รู้ว่าเป็น status อะไร
+
+สมมติฐาน: เป็น `404 unknown or expired queue token` จาก `GET /queue/status` ในช่วงสั้นๆ ที่ตัวปล่อยคิว `ZPOPMIN` เอา token ออกจากคิวแล้ว แต่ยังไม่ได้ `SET access:<token>` (race condition ระหว่าง 2 คำสั่ง) ต้องเพิ่ม log ใน `queue.js` เพื่อยืนยันก่อนสรุป
+
