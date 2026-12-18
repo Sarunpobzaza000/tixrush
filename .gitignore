@@ -1,2 +1,4 @@
 .env
 *.log
+*.exe
+tixrush
