@@ -216,30 +216,6 @@ Manual test (TC-11 ถึง TC-20) ไม่พบ defect แต่ load test (
 
 | ID | Test Case | Description | Severity | Status |
 |---|---|---|---|---|
-| BUG-01 | Load test D2 | `GET /queue/status` ตอบ `404` ชั่วขณะ กับ token ที่กำลังถูกปล่อยออกจากคิว | Medium | Open |
+| [BUG-01](bugs/BUG-01-queue-status-404.md) | Load test D2 | `GET /queue/status` ตอบ `404` ชั่วขณะ กับ token ที่กำลังถูกปล่อยออกจากคิว | Medium | Fixed (Verified) |
 
-### BUG-01: `/queue/status` ตอบ 404 ระหว่างที่ token กำลังถูกปล่อยออกจากคิว
-
-| Item | Detail |
-|---|---|
-| Reported | 2026-12-19 |
-| Found by | Load test `loadtest/queue.js` (Experiment D2: burst, 1000 VUs, `RETRIES=3`) |
-| Component | `releaseBatch()` ใน `queue.go` |
-| Severity | Medium: ไม่มีข้อมูลเสียหายและผู้ใช้ยังได้เข้าในที่สุด แต่หน้าเว็บจริงอาจแสดง "token ไม่ถูกต้อง" ให้คนที่กำลังจะได้เข้า |
-| Frequency | 13 ครั้งจาก 1,000 ผู้ใช้ในรอบที่ตรวจ (ขึ้นกับจังหวะเวลา) |
-
-**Steps to reproduce**
-1. รัน server: `WAITING_ROOM=on RELEASE_RATE=100 go run .`
-2. เพิ่มบรรทัด `if (st.status !== 200) console.warn(...)` ใน loop ถามสถานะของ `queue.js`
-3. รัน `k6 run -e MODE=burst -e VUS=1000 -e SEATS=100 -e RETRIES=3 loadtest/queue.js > k6-output.log 2>&1`
-4. นับผล: `grep -o "status_check=[0-9]*" k6-output.log | sort | uniq -c`
-
-**Expected result:** `GET /queue/status` ของ token ที่เข้าคิวแล้ว ตอบ `200` เสมอ เป็น `waiting` หรือ `admitted`
-
-**Actual result:** ได้ `status_check=404` 13 ครั้ง body เป็น `unknown or expired queue token` จำนวน `http_req_failed` (1,123) เท่ากับ connection refused (1,110) + 404 (13) พอดี
-
-**Root cause:** `releaseBatch()` ทำ 2 ขั้นแยกกัน คือ `ZPOPMIN` เอา token ออกจากคิว แล้วค่อย `SET access:<token>` ใน pipeline ถ้า client ถามสถานะในช่วงระหว่าง 2 ขั้นนี้ token จะไม่อยู่ทั้งในคิวและยังไม่มีบัตรผ่าน จึงได้ 404
-
-**Proposed fix:** รวม `ZPOPMIN` และ `SET` เป็น Lua script เดียว ให้ทำงานแบบ atomic ภายใน Redis
-
-**Retest:** รัน D2 ซ้ำหลังแก้ ต้องได้ `status_check=404` เป็น 0
+รายละเอียดเต็ม (Steps to reproduce, Root cause, Fix history และ Retest plan) อยู่ที่ [`docs/bugs/BUG-01-queue-status-404.md`](bugs/BUG-01-queue-status-404.md)

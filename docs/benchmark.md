@@ -170,9 +170,11 @@ Server: `WAITING_ROOM=on RELEASE_RATE=100` (ปล่อย 100 คนต่อ�
 - **D2:** Windows ยังปฏิเสธ connection ครั้งแรกเหมือนเดิม (798 ครั้ง) แต่ retry พร้อม jitter กระจายการลองใหม่ออกไป ทุกคนจึงเข้าคิวได้ครบ 1,000 คน
 - **D2 queue wait p95 สูงขึ้น (9.09 s):** เพราะมีคนในคิวมากขึ้นเกือบ 4 เท่า ไม่ใช่เพราะระบบช้าลง
 
-### Open Question (ต้องตรวจสอบเพิ่ม)
+### Open Question → Resolved as [BUG-01](bugs/BUG-01-queue-status-404.md)
 
 ใน D2 `http_req_failed` = 840 แต่ connection refused มี 798 ครั้ง อีก **42 request ได้ HTTP status ที่ไม่ใช่ 200, 201 หรือ 409** และยังไม่รู้ว่าเป็น status อะไร
 
 สมมติฐาน: เป็น `404 unknown or expired queue token` จาก `GET /queue/status` ในช่วงสั้นๆ ที่ตัวปล่อยคิว `ZPOPMIN` เอา token ออกจากคิวแล้ว แต่ยังไม่ได้ `SET access:<token>` (race condition ระหว่าง 2 คำสั่ง) ต้องเพิ่ม log ใน `queue.js` เพื่อยืนยันก่อนสรุป
+
+**ผลการตรวจสอบ:** ยืนยันแล้วว่าเป็น `404` จริง และมีสาเหตุ 2 จุด คือฝั่งเขียน (`releaseBatch`) และฝั่งอ่าน (`queueStatus`) แก้แล้วและผ่าน retest เมื่อ 2026-12-19 รายละเอียดใน [BUG-01](bugs/BUG-01-queue-status-404.md)
 
