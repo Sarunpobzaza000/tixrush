@@ -3,6 +3,7 @@
 | Item | Detail |
 |---|---|
 | ID | BUG-01 |
+| GitHub Issue | [#1](https://github.com/Sarunpobzaza000/tixrush/issues/1) (closed as completed) |
 | Status | **Fixed (Verified)** |
 | Severity | Medium |
 | Reported | 2026-12-19 |
@@ -75,7 +76,7 @@ queueStatus:  1. EXISTS access:<token>  → 0 (ยังไม่ได้บั
 
 ## Follow-up
 
-- [ ] หลัง push repo ขึ้น GitHub: ย้าย BUG-01 ไปเปิดเป็น GitHub Issue แล้วอ้างอิงใน commit ที่แก้ (`fixes #<เลข issue>`)
+- [x] หลัง push repo ขึ้น GitHub: ย้าย BUG-01 ไปเปิดเป็น GitHub Issue → [#1](https://github.com/Sarunpobzaza000/tixrush/issues/1) ปิดพร้อมอ้างอิง commit ที่แก้ (`58d3068`) เพราะ commit แก้ถูก push ไปก่อนเปิด Issue จึงใช้ `fixes #1` ย้อนหลังไม่ได้
 
 ## Lessons Learned
 
