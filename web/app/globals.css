@@ -1,0 +1,23 @@
+@import "tailwindcss";
+
+/* TixRush design tokens: use them as Tailwind classes, e.g. bg-brand, text-muted, border-line */
+@theme {
+  --color-ink: #15171c;
+  --color-muted: #5a5f6b;
+  --color-line: #e3e1dc;
+  --color-ground: #f6f5f2;
+  --color-brand: #c2410c;
+  --color-brand-dark: #9a3412;
+  --color-held: #f2b544;
+  --color-held-ink: #5a3a00;
+  --color-booked: #2e3138;
+  --color-seat-line: #b9b6ae;
+
+  --font-sans: var(--font-inter), system-ui, sans-serif;
+  --font-display: var(--font-space-grotesk), var(--font-inter), sans-serif;
+}
+
+body {
+  background: var(--color-ground);
+  color: var(--color-ink);
+}

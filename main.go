@@ -43,6 +43,7 @@ type server struct {
 	releaseRate     int           // 🆕 ปล่อยครั้งละกี่คน
 	releaseInterval time.Duration // 🆕 ปล่อยทุกกี่วินาที
 	accessTTL       time.Duration // 🆕 บัตรผ่านมีอายุนานเท่าไร
+	hub             *hub          // 🆕 Step 6: ผู้ฟัง SSE ทุกคน (ดู stream.go)
 }
 
 type seat struct {
@@ -123,14 +124,18 @@ func main() {
 		releaseRate:     releaseRate,
 		releaseInterval: releaseInterval,
 		accessTTL:       accessTTL,
+		hub:             newHub(),
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /events/{id}/seats", s.listSeats)
+	mux.HandleFunc("GET /events/{id}/stream", s.streamSeats)     // 🆕 Step 6: SSE
 	mux.HandleFunc("POST /queue/join", s.joinQueue)              // 🆕
 	mux.HandleFunc("GET /queue/status", s.queueStatus)           // 🆕
 	mux.HandleFunc("POST /holds", s.requireAccess(s.createHold)) // 🆕 ครอบด้วย middleware
 	mux.HandleFunc("DELETE /holds/{seatID}", s.releaseHold)
 	mux.HandleFunc("POST /bookings", s.createBooking)
+
+	go s.runSeatEvents(ctx) // 🆕 Step 6: ฟังการเปลี่ยนแปลงของที่นั่งจาก Redis แล้วส่งต่อให้ SSE
 
 	if s.waitingRoom {
 		go s.runReleaser(ctx) // 🆕 คำว่า go = รันฟังก์ชันนี้บน goroutine แยก ทำงานคู่ขนานกับ server
@@ -154,12 +159,21 @@ func (s *server) listSeats(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid event id", http.StatusBadRequest)
 		return
 	}
-
-	rows, err := s.db.Query(r.Context(),
-		"SELECT id, seat_no, status FROM seats WHERE event_id = $1 ORDER BY id", eventID)
+	seats, err := s.seatSnapshot(r.Context(), eventID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	writeJSON(w, http.StatusOK, seats)
+}
+
+// 🆕 Step 6: แยกออกมาจาก listSeats เพื่อให้ SSE (stream.go) ใช้ร่วมกันได้
+// อ่านสถานะจาก PostgreSQL แล้วเช็ก hold ใน Redis ด้วย MGET
+func (s *server) seatSnapshot(ctx context.Context, eventID int) ([]seat, error) {
+	rows, err := s.db.Query(ctx,
+		"SELECT id, seat_no, status FROM seats WHERE event_id = $1 ORDER BY id", eventID)
+	if err != nil {
+		return nil, err
 	}
 	defer rows.Close()
 
@@ -167,22 +181,23 @@ func (s *server) listSeats(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var st seat
 		if err := rows.Scan(&st.ID, &st.SeatNo, &st.Status); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
+			return nil, err
 		}
 		seats = append(seats, st)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 
-	// 🆕 เช็ก hold ของทุกที่นั่งในคำสั่งเดียว (MGET) ที่นั่งที่ว่างแต่มีคน hold อยู่ จะแสดงเป็น "held"
+	// ที่นั่งที่ว่างแต่มีคน hold อยู่ จะแสดงเป็น "held"
 	if len(seats) > 0 {
 		keys := make([]string, len(seats))
 		for i, st := range seats {
 			keys[i] = holdKey(st.ID)
 		}
-		holds, err := s.rdb.MGet(r.Context(), keys...).Result()
+		holds, err := s.rdb.MGet(ctx, keys...).Result()
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
+			return nil, err
 		}
 		for i, h := range holds {
 			if h != nil && seats[i].Status == "available" {
@@ -190,8 +205,7 @@ func (s *server) listSeats(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-
-	writeJSON(w, http.StatusOK, seats)
+	return seats, nil
 }
 
 // 🆕 POST /holds: กันที่นั่งไว้ชั่วคราว
@@ -234,6 +248,7 @@ func (s *server) createHold(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": errSeatHeld.Error()})
 		return
 	}
+	s.notifySeatsChanged(ctx) // 🆕 Step 6
 
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"seat_id":            req.SeatID,
@@ -260,6 +275,7 @@ func (s *server) releaseHold(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": errInvalidHold.Error()})
 		return
 	}
+	s.notifySeatsChanged(r.Context()) // 🆕 Step 6
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -283,6 +299,7 @@ func (s *server) createBooking(w http.ResponseWriter, r *http.Request) {
 
 	switch {
 	case err == nil:
+		s.notifySeatsChanged(r.Context()) // 🆕 Step 6
 		writeJSON(w, http.StatusCreated, map[string]any{"booking_id": bookingID, "seat_id": req.SeatID})
 	case errors.Is(err, errSeatNotFound):
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
