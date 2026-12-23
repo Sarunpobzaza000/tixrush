@@ -6,7 +6,9 @@ import Header from "@/components/Header";
 import { ApiError, api, seatLabel, SEATS_PER_ROW, type Seat } from "@/lib/api";
 import { session } from "@/lib/session";
 
-const POLL_MS = 2000; // 6.4 replaces this polling with SSE
+// Server-Sent Events: the Go server pushes the seat list whenever a seat changes
+const STREAM_URL = "/api/events/1/stream";
+const RETRY_MS = 2000; // wait before reconnecting after the browser gave up
 
 type MyHold = { seatId: number; token: string; expiresAt: number };
 type Look = "available" | "held" | "booked" | "mine";
@@ -40,6 +42,7 @@ export default function SeatMapPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(nowMs);
+  const [live, setLive] = useState(false); // is the SSE connection open?
 
   const loadSeats = useCallback(async () => {
     try {
@@ -50,19 +53,45 @@ export default function SeatMapPage() {
     }
   }, []);
 
-  // 1. No access pass in this tab: go to the waiting room. Otherwise keep the seat map fresh.
+  // 1. No access pass in this tab: go to the waiting room.
+  //    Otherwise open one SSE connection and let the server push every change.
   useEffect(() => {
     if (!session.accessToken()) {
       router.replace("/queue");
       return;
     }
-    const first = setTimeout(loadSeats, 0);
-    const timer = setInterval(loadSeats, POLL_MS);
-    return () => {
-      clearTimeout(first);
-      clearInterval(timer);
+    let source: EventSource | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false;
+
+    const connect = () => {
+      const es = new EventSource(STREAM_URL);
+      source = es;
+      es.onopen = () => setLive(true);
+      es.addEventListener("seats", (e) => {
+        setSeats(JSON.parse((e as MessageEvent<string>).data) as Seat[]);
+        setLoadError(null);
+        setLive(true);
+      });
+      es.onerror = () => {
+        setLive(false);
+        // If the connection just dropped, the browser retries by itself (readyState CONNECTING).
+        // But if the reply was an error page (Go is down, so the Next.js proxy answers 500),
+        // the browser gives up for good (readyState CLOSED). Then we reconnect ourselves.
+        if (es.readyState === EventSource.CLOSED && !stopped) {
+          es.close();
+          retryTimer = setTimeout(connect, RETRY_MS);
+        }
+      };
     };
-  }, [router, loadSeats]);
+
+    connect();
+    return () => {
+      stopped = true;
+      clearTimeout(retryTimer);
+      source?.close();
+    };
+  }, [router]);
 
   // 2. While a seat is held: tick once a second for the countdown, and drop the hold when it runs out
   useEffect(() => {
@@ -168,10 +197,17 @@ export default function SeatMapPage() {
             <h1 className="font-display text-4xl font-bold tracking-tight sm:text-5xl">Demo Concert</h1>
             <p className="mt-2 text-muted">Event 1 · 100 seats</p>
           </div>
-          <p className="flex items-center gap-2 rounded-full bg-[#e7f5ec] px-3.5 py-2 text-sm font-medium text-[#166534]">
-            <span className="size-2 rounded-full bg-[#16a34a]" />
-            Live · refreshes every 2s
-          </p>
+          {live ? (
+            <p data-testid="live-status" data-live="true" className="flex items-center gap-2 rounded-full bg-[#e7f5ec] px-3.5 py-2 text-sm font-medium text-[#166534]">
+              <span className="size-2 rounded-full bg-[#16a34a]" />
+              Live · seats update in real time
+            </p>
+          ) : (
+            <p data-testid="live-status" data-live="false" className="flex items-center gap-2 rounded-full bg-[#fff4db] px-3.5 py-2 text-sm font-medium text-held-ink">
+              <span className="size-2 rounded-full bg-held motion-safe:animate-pulse" />
+              Connecting…
+            </p>
+          )}
         </div>
 
         <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
