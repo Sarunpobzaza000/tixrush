@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import Header from "@/components/Header";
 import { ApiError, api, seatLabel, SEATS_PER_ROW, type Seat } from "@/lib/api";
@@ -26,6 +26,11 @@ const LOOK_NAME: Record<Look, string> = {
   mine: "your seat",
 };
 
+// Read once on the client; the server render has no sessionStorage, so it says "no access" there
+const noSubscribe = () => () => {};
+const readHasAccess = () => session.accessToken() !== null;
+const serverHasAccess = () => false;
+
 // Kept outside the component: reading the clock is a side effect, not part of rendering
 const nowMs = () => Date.now();
 
@@ -36,6 +41,7 @@ function formatClock(ms: number) {
 
 export default function SeatMapPage() {
   const router = useRouter();
+  const hasAccess = useSyncExternalStore(noSubscribe, readHasAccess, serverHasAccess);
   const [seats, setSeats] = useState<Seat[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [hold, setHold] = useState<MyHold | null>(null);
@@ -56,7 +62,7 @@ export default function SeatMapPage() {
   // 1. No access pass in this tab: go to the waiting room.
   //    Otherwise open one SSE connection and let the server push every change.
   useEffect(() => {
-    if (!session.accessToken()) {
+    if (!hasAccess) {
       router.replace("/queue");
       return;
     }
@@ -91,7 +97,7 @@ export default function SeatMapPage() {
       clearTimeout(retryTimer);
       source?.close();
     };
-  }, [router]);
+  }, [router, hasAccess]);
 
   // 2. While a seat is held: tick once a second for the countdown, and drop the hold when it runs out
   useEffect(() => {
@@ -175,6 +181,9 @@ export default function SeatMapPage() {
       loadSeats();
     }
   }
+
+  // No access pass yet: show nothing while we move to the waiting room (no flash of the seat map)
+  if (!hasAccess) return null;
 
   const lookOf = (s: Seat): Look => (hold?.seatId === s.id ? "mine" : s.status);
   const count = (look: Look) => seats.filter((s) => lookOf(s) === look).length;
