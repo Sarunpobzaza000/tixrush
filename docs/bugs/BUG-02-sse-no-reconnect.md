@@ -4,7 +4,8 @@
 |---|---|
 | ID | BUG-02 |
 | GitHub Issue | [#5](https://github.com/Sarunpobzaza000/tixrush/issues/5) (ปิดเองเมื่อ commit ที่มี `fixes #5` เข้า `main`) |
-| Jira | TASK-11 (Bug, relates to TASK-06) |
+| Jira | TASK-11 (Bug, relates to TASK-06 และ TASK-08) |
+| Regression test | `web/e2e/reconnect.spec.ts` (TASK-08, [PR #7](https://github.com/Sarunpobzaza000/tixrush/pull/7)) |
 | Status | **Fixed (Verified)** |
 | Severity | Medium |
 | Reported | 2026-12-23 |
@@ -71,7 +72,7 @@ Go กลับมา → ไม่มีใครต่อใหม่ → ป�
 
 - [x] เปิด GitHub Issue → [#5](https://github.com/Sarunpobzaza000/tixrush/issues/5) ก่อน commit ที่แก้ จึงใส่ `fixes #5` ใน commit ได้ และเปิด Jira TASK-11 ลิงก์กับ TASK-06
 - [ ] เพิ่ม test case ของหน้าเว็บ (รวมกรณีนี้) ลงใน `docs/test-cases.md` ตอน Step 6.6
-- [ ] เขียน Playwright test ใน Step 6.5: ปิดแล้วเปิด server ระหว่างที่หน้าเปิดอยู่ แล้วเช็กว่า `data-testid="live-status"` กลับเป็น `data-live="true"`
+- [x] Automated regression test: `web/e2e/reconnect.spec.ts` (TASK-08, [PR #7](https://github.com/Sarunpobzaza000/tixrush/pull/7)) ให้ stream ตอบ 500 แล้วเช็กว่า `data-testid="live-status"` กลับเป็น `data-live="true"` เอง ยืนยันแล้วว่า test **fail** เมื่อถอดโค้ดที่แก้ออก และ **ผ่าน** เมื่อใส่คืน
 
 ## Lessons Learned
 
