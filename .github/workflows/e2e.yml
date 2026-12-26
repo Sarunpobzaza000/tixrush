@@ -1,0 +1,78 @@
+# Runs the Playwright E2E tests on every push and on pull requests to main (TASK-14).
+# Standard GitHub-hosted runners are free for public repositories.
+name: E2E tests
+
+on:
+  push:
+  pull_request:
+    branches: [main]
+
+# A newer push to the same branch cancels the run that is still going
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v6
+
+      - name: Start PostgreSQL and Redis
+        run: docker compose up -d
+
+      # init.sql creates the tables on first start; wait until the seats table exists
+      - name: Wait until the database is ready
+        run: |
+          for i in $(seq 1 30); do
+            if docker compose exec -T postgres psql -U tixrush -d tixrush -c "SELECT 1 FROM seats LIMIT 1" > /dev/null 2>&1; then
+              echo "Database is ready"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Database did not become ready in 60 seconds"
+          docker compose logs postgres
+          exit 1
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Download Go modules
+        run: go mod download
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install web dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Install the Playwright Chromium browser
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+
+      # Playwright starts the Go API and Next.js itself (see web/playwright.config.ts)
+      - name: Run the E2E tests
+        working-directory: web
+        run: npm run test:e2e
+
+      - name: Upload the Playwright report and screenshots
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: |
+            web/playwright-report/
+            web/test-results/
+          retention-days: 14

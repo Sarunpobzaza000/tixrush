@@ -1,6 +1,6 @@
 import { defineConfig, devices } from "@playwright/test";
 
-// E2E tests for TixRush (Step 6.5).
+// E2E tests for TixRush (TASK-08), also run on GitHub Actions (TASK-14).
 // Before running: `docker compose up -d` at the repo root, and stop your own `go run .` and `npm run dev`.
 // Playwright starts both servers itself with test settings, then resets the data (e2e/global-setup.ts).
 export default defineConfig({
@@ -10,7 +10,11 @@ export default defineConfig({
   workers: 1,
   timeout: 60_000,
   expect: { timeout: 10_000 },
-  reporter: [["list"], ["html", { open: "never" }]],
+  // On GitHub Actions (CI=true): show failures inline in the run, and fail if a test.only was left in
+  reporter: process.env.CI
+    ? [["github"], ["list"], ["html", { open: "never" }]]
+    : [["list"], ["html", { open: "never" }]],
+  forbidOnly: !!process.env.CI,
   globalSetup: "./e2e/global-setup.ts",
   use: {
     baseURL: "http://localhost:3000",
