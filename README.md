@@ -11,6 +11,7 @@ TixRush is built to answer one question: *what happens when hundreds of people c
 ![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
 ![Next.js](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white)
 ![Playwright](https://img.shields.io/badge/Playwright-E2E-2EAD33?logo=playwright&logoColor=white)
+[![E2E tests](https://github.com/Sarunpobzaza000/tixrush/actions/workflows/e2e.yml/badge.svg)](https://github.com/Sarunpobzaza000/tixrush/actions/workflows/e2e.yml)
 
 | Waiting room | Seat map (live) | Booked |
 |---|---|---|
@@ -93,6 +94,7 @@ sequenceDiagram
 | Benchmarks | Raw results, summaries and analysis for every experiment | [`docs/benchmark.md`](docs/benchmark.md) |
 | Manual tests | 34 test cases (20 API: seat holds and waiting room; 14 web: booking flow and SSE) with steps, expected and actual results | [`docs/test-cases.md`](docs/test-cases.md) |
 | End-to-end tests | 9 Playwright tests: booking flow, two users at once, hold expiry, BUG-02 regression, phone layout. Every test resets the data first, so they also pass repeated (18/18) | [`web/e2e/`](web/e2e/) |
+| Continuous integration | GitHub Actions runs all 9 E2E tests on every push and pull request, with PostgreSQL and Redis in Docker; a failed run keeps the Playwright report and screenshots | [`.github/workflows/e2e.yml`](.github/workflows/e2e.yml) |
 | Defect reports | Steps to reproduce, root cause, fix history, retest and regression | [`docs/bugs/`](docs/bugs/) |
 
 ### Bug found by load testing: BUG-01
